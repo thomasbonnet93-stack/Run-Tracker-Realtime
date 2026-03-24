@@ -10,6 +10,7 @@ import {
   View,
 } from "react-native";
 import { MapViewWrapper, PolylineWrapper } from "@/components/MapViewWrapper";
+import DistanceChart from "@/components/DistanceChart";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Ionicons } from "@expo/vector-icons";
 
@@ -144,6 +145,8 @@ export default function RunDetailScreen() {
             <Text style={styles.noMapText}>Tracé GPS non disponible</Text>
           </View>
         )}
+
+        <DistanceChart coordinates={session.coordinates} />
 
         <View style={styles.statsGrid}>
           <DetailStat
