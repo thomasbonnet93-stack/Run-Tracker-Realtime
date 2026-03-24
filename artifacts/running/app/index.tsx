@@ -1,0 +1,530 @@
+import * as Haptics from "expo-haptics";
+import * as Location from "expo-location";
+import { router } from "expo-router";
+import React, { useCallback, useEffect, useRef, useState } from "react";
+import {
+  Animated,
+  Platform,
+  Pressable,
+  StyleSheet,
+  Text,
+  View,
+} from "react-native";
+import { MapViewWrapper, PolylineWrapper } from "@/components/MapViewWrapper";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { Ionicons } from "@expo/vector-icons";
+
+import Colors from "@/constants/colors";
+import { useRun } from "@/context/RunContext";
+
+function formatTime(seconds: number): string {
+  const h = Math.floor(seconds / 3600);
+  const m = Math.floor((seconds % 3600) / 60);
+  const s = seconds % 60;
+  if (h > 0) return `${h}:${m.toString().padStart(2, "0")}:${s.toString().padStart(2, "0")}`;
+  return `${m.toString().padStart(2, "0")}:${s.toString().padStart(2, "0")}`;
+}
+
+function formatPace(distanceKm: number, elapsedSeconds: number): string {
+  if (distanceKm < 0.01 || elapsedSeconds < 1) return "--:--";
+  const secsPerKm = elapsedSeconds / distanceKm;
+  const m = Math.floor(secsPerKm / 60);
+  const s = Math.floor(secsPerKm % 60);
+  return `${m}:${s.toString().padStart(2, "0")}`;
+}
+
+export default function HomeScreen() {
+  const insets = useSafeAreaInsets();
+  const {
+    isRunning,
+    isPaused,
+    elapsedSeconds,
+    distanceKm,
+    currentSpeedKmh,
+    coordinates,
+    startRun,
+    pauseRun,
+    resumeRun,
+    stopRun,
+    addCoordinate,
+  } = useRun();
+
+  const [locationPermission, setLocationPermission] = useState<"granted" | "denied" | "undetermined">("undetermined");
+  const [userLocation, setUserLocation] = useState<{ latitude: number; longitude: number } | null>(null);
+  const [mapReady, setMapReady] = useState(false);
+
+  const mapRef = useRef<MapView>(null);
+  const locationSubscription = useRef<Location.LocationSubscription | null>(null);
+  const pulseAnim = useRef(new Animated.Value(1)).current;
+  const pulseOpacity = useRef(new Animated.Value(1)).current;
+
+  useEffect(() => {
+    Location.requestForegroundPermissionsAsync().then(({ status }) => {
+      setLocationPermission(status === "granted" ? "granted" : "denied");
+      if (status === "granted") {
+        Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced }).then((loc) => {
+          setUserLocation({ latitude: loc.coords.latitude, longitude: loc.coords.longitude });
+        });
+      }
+    });
+  }, []);
+
+  useEffect(() => {
+    if (isRunning && !isPaused && locationPermission === "granted") {
+      Location.watchPositionAsync(
+        { accuracy: Location.Accuracy.BestForNavigation, distanceInterval: 3, timeInterval: 2000 },
+        (loc) => {
+          const coord = {
+            latitude: loc.coords.latitude,
+            longitude: loc.coords.longitude,
+            timestamp: loc.timestamp,
+          };
+          addCoordinate(coord);
+          setUserLocation({ latitude: coord.latitude, longitude: coord.longitude });
+          mapRef.current?.animateToRegion(
+            {
+              latitude: coord.latitude,
+              longitude: coord.longitude,
+              latitudeDelta: 0.005,
+              longitudeDelta: 0.005,
+            },
+            300
+          );
+        }
+      ).then((sub) => {
+        locationSubscription.current = sub;
+      });
+    } else {
+      locationSubscription.current?.remove();
+      locationSubscription.current = null;
+    }
+    return () => {
+      locationSubscription.current?.remove();
+      locationSubscription.current = null;
+    };
+  }, [isRunning, isPaused, locationPermission]);
+
+  useEffect(() => {
+    if (isRunning && !isPaused) {
+      Animated.loop(
+        Animated.sequence([
+          Animated.parallel([
+            Animated.timing(pulseAnim, { toValue: 1.3, duration: 800, useNativeDriver: true }),
+            Animated.timing(pulseOpacity, { toValue: 0, duration: 800, useNativeDriver: true }),
+          ]),
+          Animated.parallel([
+            Animated.timing(pulseAnim, { toValue: 1, duration: 0, useNativeDriver: true }),
+            Animated.timing(pulseOpacity, { toValue: 1, duration: 0, useNativeDriver: true }),
+          ]),
+        ])
+      ).start();
+    } else {
+      pulseAnim.setValue(1);
+      pulseOpacity.setValue(1);
+    }
+  }, [isRunning, isPaused]);
+
+  const handleStartStop = useCallback(async () => {
+    await Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Heavy);
+    if (!isRunning) {
+      startRun();
+    } else if (isPaused) {
+      const session = await stopRun();
+      if (session) {
+        router.push({ pathname: "/run-detail", params: { id: session.id } });
+      }
+    } else {
+      pauseRun();
+    }
+  }, [isRunning, isPaused, startRun, pauseRun, stopRun]);
+
+  const handleResume = useCallback(async () => {
+    await Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+    resumeRun();
+  }, [resumeRun]);
+
+  const polylineCoords = coordinates.map((c) => ({
+    latitude: c.latitude,
+    longitude: c.longitude,
+  }));
+
+  const initialRegion = userLocation
+    ? {
+        latitude: userLocation.latitude,
+        longitude: userLocation.longitude,
+        latitudeDelta: 0.005,
+        longitudeDelta: 0.005,
+      }
+    : {
+        latitude: 48.8566,
+        longitude: 2.3522,
+        latitudeDelta: 0.01,
+        longitudeDelta: 0.01,
+      };
+
+  const isWeb = Platform.OS === "web";
+  const topPad = isWeb ? 67 : insets.top;
+  const bottomPad = isWeb ? 34 : insets.bottom;
+
+  return (
+    <View style={styles.container}>
+      <MapViewWrapper
+        mapRef={mapRef}
+        style={StyleSheet.absoluteFill}
+        initialRegion={initialRegion}
+        showsUserLocation={locationPermission === "granted"}
+        customMapStyle={mapStyle}
+        onMapReady={() => setMapReady(true)}
+      >
+        {polylineCoords.length > 1 && (
+          <PolylineWrapper
+            coordinates={polylineCoords}
+            strokeColor={Colors.primary}
+            strokeWidth={5}
+            lineCap="round"
+            lineJoin="round"
+          />
+        )}
+      </MapViewWrapper>
+
+      <View style={[styles.topBar, { paddingTop: topPad + 12 }]}>
+        <Text style={styles.appTitle}>RUN</Text>
+        <Pressable
+          style={styles.historyBtn}
+          onPress={() => {
+            Haptics.selectionAsync();
+            router.push("/history");
+          }}
+        >
+          <Ionicons name="time-outline" size={22} color={Colors.textPrimary} />
+        </Pressable>
+      </View>
+
+      {locationPermission === "denied" && (
+        <View style={[styles.permissionBanner, { top: topPad + 70 }]}>
+          <Ionicons name="location-outline" size={16} color={Colors.warning} />
+          <Text style={styles.permissionText}>Autorisation de localisation requise</Text>
+        </View>
+      )}
+
+      <View style={[styles.statsPanel, { paddingBottom: bottomPad + 24 }]}>
+        <View style={styles.statsRow}>
+          <StatCard
+            value={distanceKm.toFixed(2)}
+            unit="km"
+            label="Distance"
+          />
+          <StatCard
+            value={currentSpeedKmh.toFixed(1)}
+            unit="km/h"
+            label="Vitesse"
+            highlight={isRunning && !isPaused}
+          />
+          <StatCard
+            value={formatTime(elapsedSeconds)}
+            unit=""
+            label="Durée"
+          />
+        </View>
+
+        <View style={styles.paceRow}>
+          <Ionicons name="footsteps-outline" size={14} color={Colors.textSecondary} />
+          <Text style={styles.paceLabel}>
+            Allure : <Text style={styles.paceValue}>{formatPace(distanceKm, elapsedSeconds)} min/km</Text>
+          </Text>
+        </View>
+
+        <View style={styles.actionsRow}>
+          {isPaused && (
+            <Pressable
+              style={styles.resumeBtn}
+              onPress={handleResume}
+            >
+              <Ionicons name="play" size={26} color={Colors.dark} />
+            </Pressable>
+          )}
+
+          <Pressable
+            style={[
+              styles.mainBtn,
+              isRunning && !isPaused && styles.mainBtnRunning,
+              isPaused && styles.mainBtnStop,
+            ]}
+            onPress={handleStartStop}
+          >
+            {isRunning && !isPaused ? (
+              <View style={styles.pauseIcon}>
+                <View style={styles.pauseBar} />
+                <View style={styles.pauseBar} />
+              </View>
+            ) : isPaused ? (
+              <Ionicons name="stop" size={32} color={Colors.dark} />
+            ) : (
+              <View style={styles.playIcon} />
+            )}
+          </Pressable>
+        </View>
+
+        {isRunning && !isPaused && (
+          <View style={styles.liveDot}>
+            <Animated.View
+              style={[
+                styles.liveDotPulse,
+                { transform: [{ scale: pulseAnim }], opacity: pulseOpacity },
+              ]}
+            />
+            <View style={styles.liveDotCore} />
+            <Text style={styles.liveText}>EN COURS</Text>
+          </View>
+        )}
+      </View>
+    </View>
+  );
+}
+
+function StatCard({
+  value,
+  unit,
+  label,
+  highlight = false,
+}: {
+  value: string;
+  unit: string;
+  label: string;
+  highlight?: boolean;
+}) {
+  return (
+    <View style={styles.statCard}>
+      <View style={styles.statValueRow}>
+        <Text style={[styles.statValue, highlight && styles.statValueHighlight]}>
+          {value}
+        </Text>
+        {unit ? <Text style={styles.statUnit}>{unit}</Text> : null}
+      </View>
+      <Text style={styles.statLabel}>{label}</Text>
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  container: {
+    flex: 1,
+    backgroundColor: Colors.dark,
+  },
+  topBar: {
+    position: "absolute",
+    top: 0,
+    left: 0,
+    right: 0,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    paddingHorizontal: 20,
+    zIndex: 10,
+  },
+  appTitle: {
+    fontFamily: "Inter_700Bold",
+    fontSize: 22,
+    letterSpacing: 8,
+    color: Colors.primary,
+  },
+  historyBtn: {
+    width: 42,
+    height: 42,
+    borderRadius: 21,
+    backgroundColor: "rgba(0,0,0,0.6)",
+    alignItems: "center",
+    justifyContent: "center",
+    borderWidth: 1,
+    borderColor: Colors.darkBorder,
+  },
+  permissionBanner: {
+    position: "absolute",
+    left: 20,
+    right: 20,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+    backgroundColor: "rgba(0,0,0,0.8)",
+    paddingHorizontal: 16,
+    paddingVertical: 10,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: Colors.warning,
+    zIndex: 10,
+  },
+  permissionText: {
+    fontFamily: "Inter_500Medium",
+    fontSize: 13,
+    color: Colors.warning,
+  },
+  statsPanel: {
+    position: "absolute",
+    bottom: 0,
+    left: 0,
+    right: 0,
+    backgroundColor: "rgba(10,10,10,0.92)",
+    borderTopLeftRadius: 28,
+    borderTopRightRadius: 28,
+    paddingTop: 20,
+    paddingHorizontal: 20,
+    borderTopWidth: 1,
+    borderTopColor: Colors.darkBorder,
+  },
+  statsRow: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    marginBottom: 8,
+  },
+  statCard: {
+    flex: 1,
+    alignItems: "center",
+  },
+  statValueRow: {
+    flexDirection: "row",
+    alignItems: "baseline",
+    gap: 2,
+  },
+  statValue: {
+    fontFamily: "Inter_700Bold",
+    fontSize: 28,
+    color: Colors.textPrimary,
+    letterSpacing: -0.5,
+  },
+  statValueHighlight: {
+    color: Colors.primary,
+  },
+  statUnit: {
+    fontFamily: "Inter_400Regular",
+    fontSize: 11,
+    color: Colors.textSecondary,
+    marginBottom: 2,
+  },
+  statLabel: {
+    fontFamily: "Inter_400Regular",
+    fontSize: 11,
+    color: Colors.textSecondary,
+    marginTop: 2,
+    letterSpacing: 0.5,
+    textTransform: "uppercase",
+  },
+  paceRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+    justifyContent: "center",
+    marginBottom: 20,
+  },
+  paceLabel: {
+    fontFamily: "Inter_400Regular",
+    fontSize: 13,
+    color: Colors.textSecondary,
+  },
+  paceValue: {
+    fontFamily: "Inter_600SemiBold",
+    color: Colors.textPrimary,
+  },
+  actionsRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 20,
+    marginBottom: 16,
+  },
+  mainBtn: {
+    width: 80,
+    height: 80,
+    borderRadius: 40,
+    backgroundColor: Colors.primary,
+    alignItems: "center",
+    justifyContent: "center",
+    shadowColor: Colors.primary,
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.5,
+    shadowRadius: 16,
+    elevation: 12,
+  },
+  mainBtnRunning: {
+    backgroundColor: Colors.darkCard,
+    borderWidth: 2,
+    borderColor: Colors.primary,
+  },
+  mainBtnStop: {
+    backgroundColor: Colors.accent,
+    shadowColor: Colors.accent,
+  },
+  resumeBtn: {
+    width: 64,
+    height: 64,
+    borderRadius: 32,
+    backgroundColor: Colors.primary,
+    alignItems: "center",
+    justifyContent: "center",
+    shadowColor: Colors.primary,
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.4,
+    shadowRadius: 12,
+    elevation: 8,
+  },
+  playIcon: {
+    width: 0,
+    height: 0,
+    borderTopWidth: 14,
+    borderBottomWidth: 14,
+    borderLeftWidth: 24,
+    borderTopColor: "transparent",
+    borderBottomColor: "transparent",
+    borderLeftColor: Colors.dark,
+    marginLeft: 4,
+  },
+  pauseIcon: {
+    flexDirection: "row",
+    gap: 6,
+  },
+  pauseBar: {
+    width: 7,
+    height: 28,
+    borderRadius: 3,
+    backgroundColor: Colors.primary,
+  },
+  liveDot: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 8,
+  },
+  liveDotPulse: {
+    position: "absolute",
+    width: 14,
+    height: 14,
+    borderRadius: 7,
+    backgroundColor: Colors.primary,
+    left: -3,
+  },
+  liveDotCore: {
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+    backgroundColor: Colors.primary,
+  },
+  liveText: {
+    fontFamily: "Inter_600SemiBold",
+    fontSize: 11,
+    color: Colors.primary,
+    letterSpacing: 2,
+  },
+});
+
+const mapStyle = [
+  { elementType: "geometry", stylers: [{ color: "#1a1a1a" }] },
+  { elementType: "labels.text.fill", stylers: [{ color: "#555555" }] },
+  { elementType: "labels.text.stroke", stylers: [{ color: "#0a0a0a" }] },
+  { featureType: "road", elementType: "geometry", stylers: [{ color: "#242424" }] },
+  { featureType: "road", elementType: "geometry.stroke", stylers: [{ color: "#1a1a1a" }] },
+  { featureType: "road.highway", elementType: "geometry", stylers: [{ color: "#2d2d2d" }] },
+  { featureType: "water", elementType: "geometry", stylers: [{ color: "#0d1a26" }] },
+  { featureType: "poi", stylers: [{ visibility: "off" }] },
+  { featureType: "transit", stylers: [{ visibility: "off" }] },
+  { featureType: "administrative", elementType: "geometry", stylers: [{ visibility: "off" }] },
+  { featureType: "road", elementType: "labels.icon", stylers: [{ visibility: "off" }] },
+];

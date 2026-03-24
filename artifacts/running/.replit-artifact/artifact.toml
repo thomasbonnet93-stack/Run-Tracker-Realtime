@@ -1,0 +1,27 @@
+kind = "mobile"
+previewPath = "/"
+title = "Running Tracker"
+version = "1.0.0"
+id = "artifacts/running"
+router = "expo-domain"
+
+[[integratedSkills]]
+name = "expo"
+version = "1.0.0"
+
+[[services]]
+ensurePreviewReachable = "/status"
+name = "expo"
+paths = [ "/" ]
+localPort = 19116
+
+[services.development]
+run = "pnpm --filter @workspace/running run dev"
+
+[services.production]
+build = [ "pnpm", "--filter", "@workspace/running", "run", "build" ]
+run = [ "pnpm", "--filter", "@workspace/running", "run", "serve" ]
+
+[services.env]
+PORT = "19116"
+BASE_PATH = "/"
