@@ -1,9 +1,10 @@
 import * as Haptics from "expo-haptics";
 import { router } from "expo-router";
-import React, { useCallback } from "react";
+import React, { useCallback, useState } from "react";
 import {
   Alert,
   FlatList,
+  Modal,
   Platform,
   Pressable,
   StyleSheet,
@@ -44,7 +45,13 @@ function formatPace(distanceKm: number, durationSec: number): string {
   return `${m}:${s.toString().padStart(2, "0")}`;
 }
 
-function RunCard({ session, onDelete }: { session: RunSession; onDelete: () => void }) {
+function RunCard({
+  session,
+  onLongPress,
+}: {
+  session: RunSession;
+  onLongPress: () => void;
+}) {
   return (
     <Pressable
       style={({ pressed }) => [styles.card, pressed && styles.cardPressed]}
@@ -54,11 +61,9 @@ function RunCard({ session, onDelete }: { session: RunSession; onDelete: () => v
       }}
       onLongPress={() => {
         Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
-        Alert.alert("Supprimer cette course ?", undefined, [
-          { text: "Annuler", style: "cancel" },
-          { text: "Supprimer", style: "destructive", onPress: onDelete },
-        ]);
+        onLongPress();
       }}
+      delayLongPress={350}
     >
       <View style={styles.cardHeader}>
         <View style={styles.cardIcon}>
@@ -66,6 +71,7 @@ function RunCard({ session, onDelete }: { session: RunSession; onDelete: () => v
         </View>
         <View style={styles.cardTitleBlock}>
           <Text style={styles.cardDate}>{formatDate(session.startTime)}</Text>
+          <Text style={styles.cardHint}>Appui long pour les options</Text>
         </View>
         <Ionicons name="chevron-forward" size={16} color={Colors.textTertiary} />
       </View>
@@ -75,12 +81,20 @@ function RunCard({ session, onDelete }: { session: RunSession; onDelete: () => v
         <View style={styles.divider} />
         <CardStat value={formatDuration(session.duration)} unit="" label="Durée" />
         <View style={styles.divider} />
-        <CardStat value={`${formatPace(session.distanceKm, session.duration)}`} unit="min/km" label="Allure" />
+        <CardStat
+          value={`${formatPace(session.distanceKm, session.duration)}`}
+          unit="min/km"
+          label="Allure"
+        />
         {session.steps > 0 && (
           <>
             <View style={styles.divider} />
             <CardStat
-              value={session.steps >= 1000 ? `${(session.steps / 1000).toFixed(1)}k` : `${session.steps}`}
+              value={
+                session.steps >= 1000
+                  ? `${(session.steps / 1000).toFixed(1)}k`
+                  : `${session.steps}`
+              }
               unit="pas"
               label="Podomètre"
               accent
@@ -114,12 +128,92 @@ function CardStat({
   );
 }
 
+function ContextMenu({
+  session,
+  onClose,
+  onDelete,
+  onView,
+}: {
+  session: RunSession | null;
+  onClose: () => void;
+  onDelete: () => void;
+  onView: () => void;
+}) {
+  if (!session) return null;
+
+  return (
+    <Modal
+      transparent
+      animationType="fade"
+      visible={!!session}
+      onRequestClose={onClose}
+      statusBarTranslucent
+    >
+      <Pressable style={styles.overlay} onPress={onClose}>
+        <Pressable style={styles.menuSheet} onPress={(e) => e.stopPropagation()}>
+          <View style={styles.menuHandle} />
+
+          <View style={styles.menuHeader}>
+            <View style={styles.menuIconCircle}>
+              <Ionicons name="walk-outline" size={22} color={Colors.primary} />
+            </View>
+            <View>
+              <Text style={styles.menuTitle}>Course</Text>
+              <Text style={styles.menuSubtitle}>{formatDate(session.startTime)}</Text>
+            </View>
+          </View>
+
+          <View style={styles.menuDivider} />
+
+          <Pressable
+            style={({ pressed }) => [styles.menuItem, pressed && styles.menuItemPressed]}
+            onPress={onView}
+          >
+            <View style={styles.menuItemIcon}>
+              <Ionicons name="eye-outline" size={20} color={Colors.textPrimary} />
+            </View>
+            <Text style={styles.menuItemLabel}>Voir le détail</Text>
+            <Ionicons name="chevron-forward" size={16} color={Colors.textTertiary} />
+          </Pressable>
+
+          <View style={styles.menuDivider} />
+
+          <Pressable
+            style={({ pressed }) => [
+              styles.menuItem,
+              styles.menuItemDestructive,
+              pressed && styles.menuItemPressed,
+            ]}
+            onPress={onDelete}
+          >
+            <View style={[styles.menuItemIcon, styles.menuItemIconDestructive]}>
+              <Ionicons name="trash-outline" size={20} color={Colors.accent} />
+            </View>
+            <Text style={[styles.menuItemLabel, styles.menuItemLabelDestructive]}>
+              Supprimer cette course
+            </Text>
+          </Pressable>
+
+          <Pressable
+            style={({ pressed }) => [styles.cancelBtn, pressed && styles.menuItemPressed]}
+            onPress={onClose}
+          >
+            <Text style={styles.cancelLabel}>Annuler</Text>
+          </Pressable>
+        </Pressable>
+      </Pressable>
+    </Modal>
+  );
+}
+
 export default function HistoryScreen() {
   const insets = useSafeAreaInsets();
   const { history, clearHistory, deleteRun } = useRun();
   const isWeb = Platform.OS === "web";
   const topPad = isWeb ? 67 : insets.top;
   const bottomPad = isWeb ? 34 : insets.bottom;
+
+  const [selectedSession, setSelectedSession] = useState<RunSession | null>(null);
 
   const totalKm = history.reduce((acc, r) => acc + r.distanceKm, 0);
   const totalTime = history.reduce((acc, r) => acc + r.duration, 0);
@@ -138,6 +232,25 @@ export default function HistoryScreen() {
     ]);
   }, [clearHistory]);
 
+  const handleDelete = useCallback(() => {
+    if (!selectedSession) return;
+    const id = selectedSession.id;
+    setSelectedSession(null);
+    setTimeout(() => {
+      Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+      deleteRun(id);
+    }, 200);
+  }, [selectedSession, deleteRun]);
+
+  const handleView = useCallback(() => {
+    if (!selectedSession) return;
+    const id = selectedSession.id;
+    setSelectedSession(null);
+    setTimeout(() => {
+      router.push({ pathname: "/run-detail", params: { id } });
+    }, 200);
+  }, [selectedSession]);
+
   return (
     <View style={[styles.container, { paddingTop: topPad }]}>
       <View style={styles.header}>
@@ -154,21 +267,9 @@ export default function HistoryScreen() {
 
       {history.length > 0 && (
         <View style={styles.summary}>
-          <SummaryItem
-            icon="map-outline"
-            value={`${totalKm.toFixed(2)} km`}
-            label="Total parcouru"
-          />
-          <SummaryItem
-            icon="time-outline"
-            value={formatDuration(totalTime)}
-            label="Temps total"
-          />
-          <SummaryItem
-            icon="trending-up-outline"
-            value={`${history.length}`}
-            label="Courses"
-          />
+          <SummaryItem icon="map-outline" value={`${totalKm.toFixed(2)} km`} label="Total parcouru" />
+          <SummaryItem icon="time-outline" value={formatDuration(totalTime)} label="Temps total" />
+          <SummaryItem icon="trending-up-outline" value={`${history.length}`} label="Courses" />
         </View>
       )}
 
@@ -176,12 +277,12 @@ export default function HistoryScreen() {
         data={history}
         keyExtractor={(item) => item.id}
         renderItem={({ item }) => (
-          <RunCard session={item} onDelete={() => deleteRun(item.id)} />
+          <RunCard
+            session={item}
+            onLongPress={() => setSelectedSession(item)}
+          />
         )}
-        contentContainerStyle={[
-          styles.list,
-          { paddingBottom: bottomPad + 24 },
-        ]}
+        contentContainerStyle={[styles.list, { paddingBottom: bottomPad + 24 }]}
         showsVerticalScrollIndicator={false}
         ListEmptyComponent={
           <View style={styles.empty}>
@@ -192,6 +293,13 @@ export default function HistoryScreen() {
             </Text>
           </View>
         }
+      />
+
+      <ContextMenu
+        session={selectedSession}
+        onClose={() => setSelectedSession(null)}
+        onDelete={handleDelete}
+        onView={handleView}
       />
     </View>
   );
@@ -309,6 +417,12 @@ const styles = StyleSheet.create({
     color: Colors.textPrimary,
     textTransform: "capitalize",
   },
+  cardHint: {
+    fontFamily: "Inter_400Regular",
+    fontSize: 11,
+    color: Colors.textTertiary,
+    marginTop: 1,
+  },
   cardStats: {
     flexDirection: "row",
     paddingHorizontal: 12,
@@ -363,5 +477,107 @@ const styles = StyleSheet.create({
     textAlign: "center",
     paddingHorizontal: 40,
     lineHeight: 20,
+  },
+
+  overlay: {
+    flex: 1,
+    backgroundColor: "rgba(0,0,0,0.6)",
+    justifyContent: "flex-end",
+  },
+  menuSheet: {
+    backgroundColor: "#141414",
+    borderTopLeftRadius: 24,
+    borderTopRightRadius: 24,
+    paddingBottom: 32,
+    paddingTop: 12,
+    paddingHorizontal: 16,
+    borderTopWidth: 1,
+    borderColor: Colors.darkBorder,
+  },
+  menuHandle: {
+    width: 36,
+    height: 4,
+    borderRadius: 2,
+    backgroundColor: Colors.darkBorder,
+    alignSelf: "center",
+    marginBottom: 20,
+  },
+  menuHeader: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 14,
+    paddingHorizontal: 4,
+    marginBottom: 16,
+  },
+  menuIconCircle: {
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    backgroundColor: "rgba(0,230,118,0.12)",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  menuTitle: {
+    fontFamily: "Inter_700Bold",
+    fontSize: 16,
+    color: Colors.textPrimary,
+  },
+  menuSubtitle: {
+    fontFamily: "Inter_400Regular",
+    fontSize: 13,
+    color: Colors.textSecondary,
+    marginTop: 2,
+    textTransform: "capitalize",
+  },
+  menuDivider: {
+    height: 1,
+    backgroundColor: Colors.darkBorder,
+    marginVertical: 4,
+  },
+  menuItem: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 14,
+    paddingVertical: 14,
+    paddingHorizontal: 4,
+    borderRadius: 12,
+  },
+  menuItemDestructive: {},
+  menuItemPressed: {
+    backgroundColor: "rgba(255,255,255,0.05)",
+  },
+  menuItemIcon: {
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    backgroundColor: Colors.darkCard,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  menuItemIconDestructive: {
+    backgroundColor: "rgba(255,87,34,0.12)",
+  },
+  menuItemLabel: {
+    fontFamily: "Inter_500Medium",
+    fontSize: 16,
+    color: Colors.textPrimary,
+    flex: 1,
+  },
+  menuItemLabelDestructive: {
+    color: Colors.accent,
+  },
+  cancelBtn: {
+    marginTop: 8,
+    paddingVertical: 16,
+    borderRadius: 14,
+    backgroundColor: Colors.darkCard,
+    alignItems: "center",
+    borderWidth: 1,
+    borderColor: Colors.darkBorder,
+  },
+  cancelLabel: {
+    fontFamily: "Inter_600SemiBold",
+    fontSize: 16,
+    color: Colors.textPrimary,
   },
 });
