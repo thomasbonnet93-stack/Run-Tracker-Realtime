@@ -76,17 +76,36 @@ function RunCard({ session, onDelete }: { session: RunSession; onDelete: () => v
         <CardStat value={formatDuration(session.duration)} unit="" label="Durée" />
         <View style={styles.divider} />
         <CardStat value={`${formatPace(session.distanceKm, session.duration)}`} unit="min/km" label="Allure" />
-        <View style={styles.divider} />
-        <CardStat value={session.avgSpeedKmh.toFixed(1)} unit="km/h" label="Vitesse moy." />
+        {session.steps > 0 && (
+          <>
+            <View style={styles.divider} />
+            <CardStat
+              value={session.steps >= 1000 ? `${(session.steps / 1000).toFixed(1)}k` : `${session.steps}`}
+              unit="pas"
+              label="Podomètre"
+              accent
+            />
+          </>
+        )}
       </View>
     </Pressable>
   );
 }
 
-function CardStat({ value, unit, label }: { value: string; unit: string; label: string }) {
+function CardStat({
+  value,
+  unit,
+  label,
+  accent = false,
+}: {
+  value: string;
+  unit: string;
+  label: string;
+  accent?: boolean;
+}) {
   return (
     <View style={styles.cardStatItem}>
-      <Text style={styles.cardStatValue}>
+      <Text style={[styles.cardStatValue, accent && styles.cardStatValueAccent]}>
         {value}
         {unit ? <Text style={styles.cardStatUnit}> {unit}</Text> : null}
       </Text>
@@ -304,6 +323,9 @@ const styles = StyleSheet.create({
     fontFamily: "Inter_700Bold",
     fontSize: 15,
     color: Colors.textPrimary,
+  },
+  cardStatValueAccent: {
+    color: Colors.primary,
   },
   cardStatUnit: {
     fontFamily: "Inter_400Regular",

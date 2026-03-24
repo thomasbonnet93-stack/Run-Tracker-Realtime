@@ -1,5 +1,6 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
+import { usePedometer } from "../hooks/usePedometer";
 
 export type Coordinate = {
   latitude: number;
@@ -15,6 +16,7 @@ export type RunSession = {
   distanceKm: number;
   avgSpeedKmh: number;
   maxSpeedKmh: number;
+  steps: number;
   coordinates: Coordinate[];
 };
 
@@ -26,6 +28,8 @@ type RunState = {
   distanceKm: number;
   currentSpeedKmh: number;
   maxSpeedKmh: number;
+  steps: number;
+  pedometerAvailable: boolean;
   coordinates: Coordinate[];
   history: RunSession[];
 };
@@ -69,8 +73,9 @@ export function RunContext({ children }: { children: React.ReactNode }) {
   const [history, setHistory] = useState<RunSession[]>([]);
 
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
-  const pausedElapsedRef = useRef(0);
-  const pauseStartRef = useRef<number | null>(null);
+
+  const pedometerActive = isRunning && !isPaused;
+  const { steps, available: pedometerAvailable, stepsRef } = usePedometer(pedometerActive);
 
   useEffect(() => {
     AsyncStorage.getItem(STORAGE_KEY).then((raw) => {
@@ -96,7 +101,6 @@ export function RunContext({ children }: { children: React.ReactNode }) {
     setCurrentSpeedKmh(0);
     setMaxSpeedKmh(0);
     setCoordinates([]);
-    pausedElapsedRef.current = 0;
 
     timerRef.current = setInterval(() => {
       setElapsedSeconds((prev) => prev + 1);
@@ -106,7 +110,6 @@ export function RunContext({ children }: { children: React.ReactNode }) {
   const pauseRun = useCallback(() => {
     if (!isRunning || isPaused) return;
     setIsPaused(true);
-    pauseStartRef.current = Date.now();
     if (timerRef.current) clearInterval(timerRef.current);
     setCurrentSpeedKmh(0);
   }, [isRunning, isPaused]);
@@ -127,6 +130,8 @@ export function RunContext({ children }: { children: React.ReactNode }) {
     setIsPaused(false);
     setCurrentSpeedKmh(0);
 
+    const finalSteps = stepsRef.current;
+
     const session: RunSession = {
       id: `run_${Date.now()}`,
       startTime,
@@ -135,6 +140,7 @@ export function RunContext({ children }: { children: React.ReactNode }) {
       distanceKm,
       avgSpeedKmh: elapsedSeconds > 0 ? (distanceKm / elapsedSeconds) * 3600 : 0,
       maxSpeedKmh,
+      steps: finalSteps,
       coordinates,
     };
 
@@ -149,7 +155,7 @@ export function RunContext({ children }: { children: React.ReactNode }) {
     setCoordinates([]);
 
     return session;
-  }, [isRunning, startTime, elapsedSeconds, distanceKm, maxSpeedKmh, coordinates, history, saveHistory]);
+  }, [isRunning, startTime, elapsedSeconds, distanceKm, maxSpeedKmh, coordinates, history, saveHistory, stepsRef]);
 
   const addCoordinate = useCallback((coord: Coordinate) => {
     setCoordinates((prev) => {
@@ -197,6 +203,8 @@ export function RunContext({ children }: { children: React.ReactNode }) {
         distanceKm,
         currentSpeedKmh,
         maxSpeedKmh,
+        steps,
+        pedometerAvailable,
         coordinates,
         history,
         startRun,

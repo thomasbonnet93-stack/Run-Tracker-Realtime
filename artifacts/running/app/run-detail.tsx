@@ -149,7 +149,7 @@ export default function RunDetailScreen() {
           <DetailStat
             icon="map-outline"
             value={`${session.distanceKm.toFixed(2)} km`}
-            label="Distance"
+            label="Distance GPS"
           />
           <DetailStat
             icon="time-outline"
@@ -171,11 +171,24 @@ export default function RunDetailScreen() {
             value={`${formatPace(session.distanceKm, session.duration)} min/km`}
             label="Allure moyenne"
           />
-          <DetailStat
-            icon="location-outline"
-            value={`${session.coordinates.length}`}
-            label="Points GPS"
-          />
+          {session.steps > 0 ? (
+            <DetailStat
+              icon="walk-outline"
+              value={
+                session.steps >= 1000
+                  ? `${(session.steps / 1000).toFixed(1)}k`
+                  : `${session.steps}`
+              }
+              label="Pas (podomètre)"
+              accent
+            />
+          ) : (
+            <DetailStat
+              icon="location-outline"
+              value={`${session.coordinates.length}`}
+              label="Points GPS"
+            />
+          )}
         </View>
       </ScrollView>
     </View>
@@ -186,17 +199,21 @@ function DetailStat({
   icon,
   value,
   label,
+  accent = false,
 }: {
   icon: string;
   value: string;
   label: string;
+  accent?: boolean;
 }) {
   return (
     <View style={styles.detailStat}>
-      <View style={styles.detailStatIcon}>
+      <View style={[styles.detailStatIcon, accent && styles.detailStatIconAccent]}>
         <Ionicons name={icon as any} size={20} color={Colors.primary} />
       </View>
-      <Text style={styles.detailStatValue}>{value}</Text>
+      <Text style={[styles.detailStatValue, accent && styles.detailStatValueAccent]}>
+        {value}
+      </Text>
       <Text style={styles.detailStatLabel}>{label}</Text>
     </View>
   );
@@ -288,10 +305,16 @@ const styles = StyleSheet.create({
     justifyContent: "center",
     marginBottom: 4,
   },
+  detailStatIconAccent: {
+    backgroundColor: "rgba(0,230,118,0.2)",
+  },
   detailStatValue: {
     fontFamily: "Inter_700Bold",
     fontSize: 17,
     color: Colors.textPrimary,
+  },
+  detailStatValueAccent: {
+    color: Colors.primary,
   },
   detailStatLabel: {
     fontFamily: "Inter_400Regular",

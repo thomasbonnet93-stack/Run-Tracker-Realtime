@@ -33,6 +33,11 @@ function formatPace(distanceKm: number, elapsedSeconds: number): string {
   return `${m}:${s.toString().padStart(2, "0")}`;
 }
 
+function formatSteps(steps: number): string {
+  if (steps >= 1000) return `${(steps / 1000).toFixed(1)}k`;
+  return `${steps}`;
+}
+
 export default function HomeScreen() {
   const insets = useSafeAreaInsets();
   const {
@@ -41,6 +46,8 @@ export default function HomeScreen() {
     elapsedSeconds,
     distanceKm,
     currentSpeedKmh,
+    steps,
+    pedometerAvailable,
     coordinates,
     startRun,
     pauseRun,
@@ -51,9 +58,8 @@ export default function HomeScreen() {
 
   const [locationPermission, setLocationPermission] = useState<"granted" | "denied" | "undetermined">("undetermined");
   const [userLocation, setUserLocation] = useState<{ latitude: number; longitude: number } | null>(null);
-  const [mapReady, setMapReady] = useState(false);
 
-  const mapRef = useRef<MapView>(null);
+  const mapRef = useRef<any>(null);
   const locationSubscription = useRef<Location.LocationSubscription | null>(null);
   const pulseAnim = useRef(new Animated.Value(1)).current;
   const pulseOpacity = useRef(new Animated.Value(1)).current;
@@ -174,7 +180,7 @@ export default function HomeScreen() {
         initialRegion={initialRegion}
         showsUserLocation={locationPermission === "granted"}
         customMapStyle={mapStyle}
-        onMapReady={() => setMapReady(true)}
+        onMapReady={() => {}}
       >
         {polylineCoords.length > 1 && (
           <PolylineWrapper
@@ -208,11 +214,12 @@ export default function HomeScreen() {
       )}
 
       <View style={[styles.statsPanel, { paddingBottom: bottomPad + 24 }]}>
+        {/* Ligne 1 : Distance · Vitesse · Durée */}
         <View style={styles.statsRow}>
           <StatCard
             value={distanceKm.toFixed(2)}
             unit="km"
-            label="Distance"
+            label="Distance GPS"
           />
           <StatCard
             value={currentSpeedKmh.toFixed(1)}
@@ -227,19 +234,34 @@ export default function HomeScreen() {
           />
         </View>
 
-        <View style={styles.paceRow}>
-          <Ionicons name="footsteps-outline" size={14} color={Colors.textSecondary} />
-          <Text style={styles.paceLabel}>
-            Allure : <Text style={styles.paceValue}>{formatPace(distanceKm, elapsedSeconds)} min/km</Text>
-          </Text>
+        {/* Ligne 2 : Allure + Pas (podomètre) */}
+        <View style={styles.secondaryRow}>
+          <View style={styles.paceBlock}>
+            <Ionicons name="footsteps-outline" size={13} color={Colors.textSecondary} />
+            <Text style={styles.paceLabel}>
+              Allure{" "}
+              <Text style={styles.paceValue}>{formatPace(distanceKm, elapsedSeconds)} min/km</Text>
+            </Text>
+          </View>
+
+          {(pedometerAvailable || Platform.OS === "web") && (
+            <View style={styles.stepsBlock}>
+              <Ionicons name="walk-outline" size={13} color={Colors.primary} />
+              <Text style={styles.stepsLabel}>
+                <Text style={styles.stepsValue}>{formatSteps(steps)}</Text>
+                {" "}pas
+              </Text>
+              {!pedometerAvailable && Platform.OS !== "web" && (
+                <Text style={styles.stepsUnavailable}>(indisponible)</Text>
+              )}
+            </View>
+          )}
         </View>
 
+        {/* Boutons */}
         <View style={styles.actionsRow}>
           {isPaused && (
-            <Pressable
-              style={styles.resumeBtn}
-              onPress={handleResume}
-            >
+            <Pressable style={styles.resumeBtn} onPress={handleResume}>
               <Ionicons name="play" size={26} color={Colors.dark} />
             </Pressable>
           )}
@@ -307,10 +329,7 @@ function StatCard({
 }
 
 const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: Colors.dark,
-  },
+  container: { flex: 1, backgroundColor: Colors.dark },
   topBar: {
     position: "absolute",
     top: 0,
@@ -374,7 +393,7 @@ const styles = StyleSheet.create({
   statsRow: {
     flexDirection: "row",
     justifyContent: "space-between",
-    marginBottom: 8,
+    marginBottom: 12,
   },
   statCard: {
     flex: 1,
@@ -391,9 +410,7 @@ const styles = StyleSheet.create({
     color: Colors.textPrimary,
     letterSpacing: -0.5,
   },
-  statValueHighlight: {
-    color: Colors.primary,
-  },
+  statValueHighlight: { color: Colors.primary },
   statUnit: {
     fontFamily: "Inter_400Regular",
     fontSize: 11,
@@ -408,12 +425,23 @@ const styles = StyleSheet.create({
     letterSpacing: 0.5,
     textTransform: "uppercase",
   },
-  paceRow: {
+  secondaryRow: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 6,
-    justifyContent: "center",
-    marginBottom: 20,
+    justifyContent: "space-between",
+    marginBottom: 18,
+    backgroundColor: Colors.darkCard,
+    borderRadius: 12,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    borderWidth: 1,
+    borderColor: Colors.darkBorder,
+  },
+  paceBlock: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 5,
+    flex: 1,
   },
   paceLabel: {
     fontFamily: "Inter_400Regular",
@@ -423,6 +451,29 @@ const styles = StyleSheet.create({
   paceValue: {
     fontFamily: "Inter_600SemiBold",
     color: Colors.textPrimary,
+  },
+  stepsBlock: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 5,
+    borderLeftWidth: 1,
+    borderLeftColor: Colors.darkBorder,
+    paddingLeft: 12,
+  },
+  stepsLabel: {
+    fontFamily: "Inter_400Regular",
+    fontSize: 13,
+    color: Colors.textSecondary,
+  },
+  stepsValue: {
+    fontFamily: "Inter_700Bold",
+    fontSize: 15,
+    color: Colors.primary,
+  },
+  stepsUnavailable: {
+    fontFamily: "Inter_400Regular",
+    fontSize: 11,
+    color: Colors.textTertiary,
   },
   actionsRow: {
     flexDirection: "row",
@@ -477,10 +528,7 @@ const styles = StyleSheet.create({
     borderLeftColor: Colors.dark,
     marginLeft: 4,
   },
-  pauseIcon: {
-    flexDirection: "row",
-    gap: 6,
-  },
+  pauseIcon: { flexDirection: "row", gap: 6 },
   pauseBar: {
     width: 7,
     height: 28,
