@@ -4,6 +4,7 @@ import { router } from "expo-router";
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   Animated,
+  Modal,
   Platform,
   Pressable,
   StyleSheet,
@@ -58,6 +59,7 @@ export default function HomeScreen() {
 
   const [locationPermission, setLocationPermission] = useState<"granted" | "denied" | "undetermined">("undetermined");
   const [userLocation, setUserLocation] = useState<{ latitude: number; longitude: number } | null>(null);
+  const [menuOpen, setMenuOpen] = useState(false);
 
   const mapRef = useRef<any>(null);
   const locationSubscription = useRef<Location.LocationSubscription | null>(null);
@@ -196,15 +198,93 @@ export default function HomeScreen() {
       <View style={[styles.topBar, { paddingTop: topPad + 12 }]}>
         <Text style={styles.appTitle}>RUN</Text>
         <Pressable
-          style={styles.historyBtn}
+          style={styles.menuBtn}
           onPress={() => {
             Haptics.selectionAsync();
-            router.push("/history");
+            setMenuOpen(true);
           }}
         >
-          <Ionicons name="time-outline" size={22} color={Colors.textPrimary} />
+          <Ionicons name="menu-outline" size={26} color={Colors.textPrimary} />
         </Pressable>
       </View>
+
+      <Modal
+        transparent
+        animationType="fade"
+        visible={menuOpen}
+        onRequestClose={() => setMenuOpen(false)}
+        statusBarTranslucent
+      >
+        <Pressable style={styles.menuOverlay} onPress={() => setMenuOpen(false)}>
+          <Pressable style={styles.menuSheet} onPress={(e) => e.stopPropagation()}>
+            <View style={styles.menuHandle} />
+
+            <View style={styles.menuTitleRow}>
+              <Text style={styles.menuTitle}>Menu</Text>
+              <Pressable
+                onPress={() => setMenuOpen(false)}
+                style={styles.menuCloseBtn}
+              >
+                <Ionicons name="close" size={20} color={Colors.textSecondary} />
+              </Pressable>
+            </View>
+
+            <View style={styles.menuDivider} />
+
+            <Pressable
+              style={({ pressed }) => [styles.menuItem, pressed && styles.menuItemPressed]}
+              onPress={() => {
+                Haptics.selectionAsync();
+                setMenuOpen(false);
+                setTimeout(() => router.push("/history"), 200);
+              }}
+            >
+              <View style={styles.menuItemIconWrap}>
+                <Ionicons name="time-outline" size={22} color={Colors.primary} />
+              </View>
+              <View style={styles.menuItemContent}>
+                <Text style={styles.menuItemLabel}>Historique</Text>
+                <Text style={styles.menuItemSub}>Vos courses passées</Text>
+              </View>
+              <Ionicons name="chevron-forward" size={16} color={Colors.textTertiary} />
+            </Pressable>
+
+            <View style={[styles.menuDivider, { opacity: 0.5 }]} />
+
+            <Pressable
+              style={[styles.menuItem, styles.menuItemDisabled]}
+              disabled
+            >
+              <View style={[styles.menuItemIconWrap, styles.menuItemIconDisabled]}>
+                <Ionicons name="stats-chart-outline" size={22} color={Colors.textTertiary} />
+              </View>
+              <View style={styles.menuItemContent}>
+                <Text style={[styles.menuItemLabel, styles.menuItemLabelDisabled]}>Statistiques</Text>
+                <Text style={styles.menuItemSub}>Bientôt disponible</Text>
+              </View>
+              <View style={styles.comingSoonBadge}>
+                <Text style={styles.comingSoonText}>À venir</Text>
+              </View>
+            </Pressable>
+
+            <Pressable
+              style={[styles.menuItem, styles.menuItemDisabled]}
+              disabled
+            >
+              <View style={[styles.menuItemIconWrap, styles.menuItemIconDisabled]}>
+                <Ionicons name="settings-outline" size={22} color={Colors.textTertiary} />
+              </View>
+              <View style={styles.menuItemContent}>
+                <Text style={[styles.menuItemLabel, styles.menuItemLabelDisabled]}>Paramètres</Text>
+                <Text style={styles.menuItemSub}>Bientôt disponible</Text>
+              </View>
+              <View style={styles.comingSoonBadge}>
+                <Text style={styles.comingSoonText}>À venir</Text>
+              </View>
+            </Pressable>
+          </Pressable>
+        </Pressable>
+      </Modal>
 
       {locationPermission === "denied" && (
         <View style={[styles.permissionBanner, { top: topPad + 70 }]}>
@@ -347,7 +427,7 @@ const styles = StyleSheet.create({
     letterSpacing: 8,
     color: Colors.primary,
   },
-  historyBtn: {
+  menuBtn: {
     width: 42,
     height: 42,
     borderRadius: 21,
@@ -356,6 +436,110 @@ const styles = StyleSheet.create({
     justifyContent: "center",
     borderWidth: 1,
     borderColor: Colors.darkBorder,
+  },
+  menuOverlay: {
+    flex: 1,
+    backgroundColor: "rgba(0,0,0,0.6)",
+    justifyContent: "flex-end",
+  },
+  menuSheet: {
+    backgroundColor: "#141414",
+    borderTopLeftRadius: 24,
+    borderTopRightRadius: 24,
+    paddingBottom: 40,
+    paddingTop: 12,
+    paddingHorizontal: 16,
+    borderTopWidth: 1,
+    borderColor: Colors.darkBorder,
+  },
+  menuHandle: {
+    width: 36,
+    height: 4,
+    borderRadius: 2,
+    backgroundColor: Colors.darkBorder,
+    alignSelf: "center",
+    marginBottom: 16,
+  },
+  menuTitleRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    paddingHorizontal: 4,
+    marginBottom: 16,
+  },
+  menuTitle: {
+    fontFamily: "Inter_700Bold",
+    fontSize: 20,
+    color: Colors.textPrimary,
+  },
+  menuCloseBtn: {
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    backgroundColor: Colors.darkCard,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  menuDivider: {
+    height: 1,
+    backgroundColor: Colors.darkBorder,
+    marginVertical: 4,
+  },
+  menuItem: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 14,
+    paddingVertical: 14,
+    paddingHorizontal: 4,
+    borderRadius: 12,
+  },
+  menuItemPressed: {
+    backgroundColor: "rgba(255,255,255,0.05)",
+  },
+  menuItemDisabled: {
+    opacity: 0.45,
+  },
+  menuItemIconWrap: {
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    backgroundColor: "rgba(0,230,118,0.12)",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  menuItemIconDisabled: {
+    backgroundColor: Colors.darkCard,
+  },
+  menuItemContent: {
+    flex: 1,
+    gap: 2,
+  },
+  menuItemLabel: {
+    fontFamily: "Inter_600SemiBold",
+    fontSize: 16,
+    color: Colors.textPrimary,
+  },
+  menuItemLabelDisabled: {
+    color: Colors.textSecondary,
+  },
+  menuItemSub: {
+    fontFamily: "Inter_400Regular",
+    fontSize: 12,
+    color: Colors.textTertiary,
+  },
+  comingSoonBadge: {
+    backgroundColor: Colors.darkCard,
+    borderRadius: 6,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderWidth: 1,
+    borderColor: Colors.darkBorder,
+  },
+  comingSoonText: {
+    fontFamily: "Inter_500Medium",
+    fontSize: 10,
+    color: Colors.textTertiary,
+    letterSpacing: 0.3,
   },
   permissionBanner: {
     position: "absolute",
