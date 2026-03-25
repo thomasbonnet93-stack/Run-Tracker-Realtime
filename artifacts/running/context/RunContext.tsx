@@ -5,6 +5,7 @@ import { usePedometer } from "../hooks/usePedometer";
 export type Coordinate = {
   latitude: number;
   longitude: number;
+  altitude?: number;
   timestamp: number;
 };
 

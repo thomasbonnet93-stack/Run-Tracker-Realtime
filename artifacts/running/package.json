@@ -57,6 +57,7 @@
   },
   "dependencies": {
     "expo-sensors": "^15.0.8",
+    "react-native-calendars": "^1.1314.0",
     "react-native-maps": "1.18.0"
   }
 }

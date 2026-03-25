@@ -5,6 +5,7 @@ import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   Animated,
   Modal,
+  PanResponder,
   Platform,
   Pressable,
   StyleSheet,
@@ -59,12 +60,94 @@ export default function HomeScreen() {
 
   const [locationPermission, setLocationPermission] = useState<"granted" | "denied" | "undetermined">("undetermined");
   const [userLocation, setUserLocation] = useState<{ latitude: number; longitude: number } | null>(null);
-  const [menuOpen, setMenuOpen] = useState(false);
+  const [menuVisible, setMenuVisible] = useState(false);
 
   const mapRef = useRef<any>(null);
   const locationSubscription = useRef<Location.LocationSubscription | null>(null);
   const pulseAnim = useRef(new Animated.Value(1)).current;
   const pulseOpacity = useRef(new Animated.Value(1)).current;
+
+  const SHEET_HEIGHT = 480;
+  const sheetTranslateY = useRef(new Animated.Value(SHEET_HEIGHT)).current;
+  const overlayOpacity = useRef(new Animated.Value(0)).current;
+
+  const openMenu = useCallback(() => {
+    setMenuVisible(true);
+    sheetTranslateY.setValue(SHEET_HEIGHT);
+    overlayOpacity.setValue(0);
+    Animated.parallel([
+      Animated.spring(sheetTranslateY, {
+        toValue: 0,
+        useNativeDriver: true,
+        damping: 26,
+        stiffness: 320,
+        mass: 0.9,
+      }),
+      Animated.timing(overlayOpacity, {
+        toValue: 1,
+        duration: 220,
+        useNativeDriver: true,
+      }),
+    ]).start();
+  }, []);
+
+  const closeMenu = useCallback(() => {
+    Animated.parallel([
+      Animated.timing(sheetTranslateY, {
+        toValue: SHEET_HEIGHT,
+        duration: 260,
+        useNativeDriver: true,
+      }),
+      Animated.timing(overlayOpacity, {
+        toValue: 0,
+        duration: 200,
+        useNativeDriver: true,
+      }),
+    ]).start(() => setMenuVisible(false));
+  }, []);
+
+  const menuPanResponder = useRef(
+    PanResponder.create({
+      onStartShouldSetPanResponder: () => false,
+      onMoveShouldSetPanResponder: (_, gs) => gs.dy > 4,
+      onPanResponderMove: (_, gs) => {
+        if (gs.dy > 0) {
+          sheetTranslateY.setValue(gs.dy);
+          overlayOpacity.setValue(Math.max(0, 1 - gs.dy / SHEET_HEIGHT));
+        }
+      },
+      onPanResponderRelease: (_, gs) => {
+        if (gs.dy > 100 || gs.vy > 0.5) {
+          Animated.parallel([
+            Animated.timing(sheetTranslateY, {
+              toValue: SHEET_HEIGHT,
+              duration: 240,
+              useNativeDriver: true,
+            }),
+            Animated.timing(overlayOpacity, {
+              toValue: 0,
+              duration: 180,
+              useNativeDriver: true,
+            }),
+          ]).start(() => setMenuVisible(false));
+        } else {
+          Animated.parallel([
+            Animated.spring(sheetTranslateY, {
+              toValue: 0,
+              useNativeDriver: true,
+              damping: 24,
+              stiffness: 280,
+            }),
+            Animated.timing(overlayOpacity, {
+              toValue: 1,
+              duration: 150,
+              useNativeDriver: true,
+            }),
+          ]).start();
+        }
+      },
+    })
+  ).current;
 
   useEffect(() => {
     Location.requestForegroundPermissionsAsync().then(({ status }) => {
@@ -85,6 +168,7 @@ export default function HomeScreen() {
           const coord = {
             latitude: loc.coords.latitude,
             longitude: loc.coords.longitude,
+            altitude: loc.coords.altitude ?? undefined,
             timestamp: loc.timestamp,
           };
           addCoordinate(coord);
@@ -201,7 +285,7 @@ export default function HomeScreen() {
           style={styles.menuBtn}
           onPress={() => {
             Haptics.selectionAsync();
-            setMenuOpen(true);
+            openMenu();
           }}
         >
           <Ionicons name="menu-outline" size={26} color={Colors.textPrimary} />
@@ -210,21 +294,31 @@ export default function HomeScreen() {
 
       <Modal
         transparent
-        animationType="fade"
-        visible={menuOpen}
-        onRequestClose={() => setMenuOpen(false)}
+        animationType="none"
+        visible={menuVisible}
+        onRequestClose={closeMenu}
         statusBarTranslucent
       >
-        <Pressable style={styles.menuOverlay} onPress={() => setMenuOpen(false)}>
-          <Pressable style={styles.menuSheet} onPress={(e) => e.stopPropagation()}>
+        <View style={StyleSheet.absoluteFill} pointerEvents="box-none">
+          <Animated.View
+            style={[styles.menuOverlay, { opacity: overlayOpacity }]}
+            pointerEvents="auto"
+          >
+            <Pressable style={StyleSheet.absoluteFill} onPress={closeMenu} />
+          </Animated.View>
+
+          <Animated.View
+            style={[
+              styles.menuSheet,
+              { transform: [{ translateY: sheetTranslateY }] },
+            ]}
+            {...menuPanResponder.panHandlers}
+          >
             <View style={styles.menuHandle} />
 
             <View style={styles.menuTitleRow}>
               <Text style={styles.menuTitle}>Menu</Text>
-              <Pressable
-                onPress={() => setMenuOpen(false)}
-                style={styles.menuCloseBtn}
-              >
+              <Pressable onPress={closeMenu} style={styles.menuCloseBtn}>
                 <Ionicons name="close" size={20} color={Colors.textSecondary} />
               </Pressable>
             </View>
@@ -235,8 +329,8 @@ export default function HomeScreen() {
               style={({ pressed }) => [styles.menuItem, pressed && styles.menuItemPressed]}
               onPress={() => {
                 Haptics.selectionAsync();
-                setMenuOpen(false);
-                setTimeout(() => router.push("/history"), 200);
+                closeMenu();
+                setTimeout(() => router.push("/history"), 300);
               }}
             >
               <View style={styles.menuItemIconWrap}>
@@ -252,20 +346,24 @@ export default function HomeScreen() {
             <View style={[styles.menuDivider, { opacity: 0.5 }]} />
 
             <Pressable
-              style={[styles.menuItem, styles.menuItemDisabled]}
-              disabled
+              style={({ pressed }) => [styles.menuItem, pressed && styles.menuItemPressed]}
+              onPress={() => {
+                Haptics.selectionAsync();
+                closeMenu();
+                setTimeout(() => router.push("/stats"), 300);
+              }}
             >
-              <View style={[styles.menuItemIconWrap, styles.menuItemIconDisabled]}>
-                <Ionicons name="stats-chart-outline" size={22} color={Colors.textTertiary} />
+              <View style={styles.menuItemIconWrap}>
+                <Ionicons name="stats-chart-outline" size={22} color={Colors.primary} />
               </View>
               <View style={styles.menuItemContent}>
-                <Text style={[styles.menuItemLabel, styles.menuItemLabelDisabled]}>Statistiques</Text>
-                <Text style={styles.menuItemSub}>Bientôt disponible</Text>
+                <Text style={styles.menuItemLabel}>Statistiques</Text>
+                <Text style={styles.menuItemSub}>Analyses de vos performances</Text>
               </View>
-              <View style={styles.comingSoonBadge}>
-                <Text style={styles.comingSoonText}>À venir</Text>
-              </View>
+              <Ionicons name="chevron-forward" size={16} color={Colors.textTertiary} />
             </Pressable>
+
+            <View style={[styles.menuDivider, { opacity: 0.5 }]} />
 
             <Pressable
               style={[styles.menuItem, styles.menuItemDisabled]}
@@ -282,8 +380,8 @@ export default function HomeScreen() {
                 <Text style={styles.comingSoonText}>À venir</Text>
               </View>
             </Pressable>
-          </Pressable>
-        </Pressable>
+          </Animated.View>
+        </View>
       </Modal>
 
       {locationPermission === "denied" && (
@@ -438,15 +536,18 @@ const styles = StyleSheet.create({
     borderColor: Colors.darkBorder,
   },
   menuOverlay: {
-    flex: 1,
+    ...StyleSheet.absoluteFillObject,
     backgroundColor: "rgba(0,0,0,0.6)",
-    justifyContent: "flex-end",
   },
   menuSheet: {
+    position: "absolute",
+    bottom: 0,
+    left: 0,
+    right: 0,
     backgroundColor: "#141414",
     borderTopLeftRadius: 24,
     borderTopRightRadius: 24,
-    paddingBottom: 40,
+    paddingBottom: 48,
     paddingTop: 12,
     paddingHorizontal: 16,
     borderTopWidth: 1,
