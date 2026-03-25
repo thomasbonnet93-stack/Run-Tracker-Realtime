@@ -1,8 +1,11 @@
+import * as DocumentPicker from "expo-document-picker";
+import * as FileSystem from "expo-file-system";
 import * as Haptics from "expo-haptics";
 import * as Location from "expo-location";
 import { router } from "expo-router";
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
+  Alert,
   Animated,
   Modal,
   PanResponder,
@@ -18,6 +21,7 @@ import { Ionicons } from "@expo/vector-icons";
 
 import Colors from "@/constants/colors";
 import { useRun } from "@/context/RunContext";
+import { GPXCoord, gpxBounds, parseGPX } from "@/utils/parseGPX";
 
 function formatTime(seconds: number): string {
   const h = Math.floor(seconds / 3600);
@@ -39,6 +43,8 @@ function formatSteps(steps: number): string {
   if (steps >= 1000) return `${(steps / 1000).toFixed(1)}k`;
   return `${steps}`;
 }
+
+const GPX_TRACE_COLOR = "#E53935";
 
 export default function HomeScreen() {
   const insets = useSafeAreaInsets();
@@ -62,12 +68,16 @@ export default function HomeScreen() {
   const [userLocation, setUserLocation] = useState<{ latitude: number; longitude: number } | null>(null);
   const [menuVisible, setMenuVisible] = useState(false);
 
+  const [gpxCoords, setGpxCoords] = useState<GPXCoord[]>([]);
+  const [gpxName, setGpxName] = useState<string | null>(null);
+  const [gpxLoading, setGpxLoading] = useState(false);
+
   const mapRef = useRef<any>(null);
   const locationSubscription = useRef<Location.LocationSubscription | null>(null);
   const pulseAnim = useRef(new Animated.Value(1)).current;
   const pulseOpacity = useRef(new Animated.Value(1)).current;
 
-  const SHEET_HEIGHT = 480;
+  const SHEET_HEIGHT = 560;
   const sheetTranslateY = useRef(new Animated.Value(SHEET_HEIGHT)).current;
   const overlayOpacity = useRef(new Animated.Value(0)).current;
 
@@ -148,6 +158,63 @@ export default function HomeScreen() {
       },
     })
   ).current;
+
+  const handleImportGPX = useCallback(async () => {
+    closeMenu();
+    await new Promise((r) => setTimeout(r, 320));
+
+    try {
+      const result = await DocumentPicker.getDocumentAsync({
+        type: ["*/*"],
+        copyToCacheDirectory: true,
+      });
+
+      if (result.canceled || !result.assets?.length) return;
+
+      const asset = result.assets[0];
+
+      if (
+        asset.name &&
+        !asset.name.toLowerCase().endsWith(".gpx") &&
+        !asset.mimeType?.includes("gpx")
+      ) {
+        Alert.alert("Format invalide", "Veuillez sélectionner un fichier .gpx");
+        return;
+      }
+
+      setGpxLoading(true);
+
+      let content: string;
+      if (Platform.OS === "web") {
+        const response = await fetch(asset.uri);
+        content = await response.text();
+      } else {
+        content = await FileSystem.readAsStringAsync(asset.uri);
+      }
+
+      const track = parseGPX(content);
+
+      if (track.coords.length === 0) {
+        Alert.alert("Fichier invalide", "Aucune coordonnée GPS trouvée dans ce fichier GPX.");
+        setGpxLoading(false);
+        return;
+      }
+
+      setGpxCoords(track.coords);
+      setGpxName(track.name || asset.name || "Trace GPX");
+
+      const bounds = gpxBounds(track.coords);
+      if (bounds && mapRef.current) {
+        setTimeout(() => {
+          mapRef.current?.animateToRegion(bounds, 600);
+        }, 200);
+      }
+    } catch (err) {
+      Alert.alert("Erreur", "Impossible de lire le fichier GPX.");
+    } finally {
+      setGpxLoading(false);
+    }
+  }, [closeMenu]);
 
   useEffect(() => {
     Location.requestForegroundPermissionsAsync().then(({ status }) => {
@@ -240,6 +307,11 @@ export default function HomeScreen() {
     longitude: c.longitude,
   }));
 
+  const gpxPolylineCoords = gpxCoords.map((c) => ({
+    latitude: c.latitude,
+    longitude: c.longitude,
+  }));
+
   const initialRegion = userLocation
     ? {
         latitude: userLocation.latitude,
@@ -268,6 +340,15 @@ export default function HomeScreen() {
         customMapStyle={mapStyle}
         onMapReady={() => {}}
       >
+        {gpxPolylineCoords.length > 1 && (
+          <PolylineWrapper
+            coordinates={gpxPolylineCoords}
+            strokeColor={GPX_TRACE_COLOR}
+            strokeWidth={4}
+            lineCap="round"
+            lineJoin="round"
+          />
+        )}
         {polylineCoords.length > 1 && (
           <PolylineWrapper
             coordinates={polylineCoords}
@@ -291,6 +372,25 @@ export default function HomeScreen() {
           <Ionicons name="menu-outline" size={26} color={Colors.textPrimary} />
         </Pressable>
       </View>
+
+      {gpxName && (
+        <View style={[styles.gpxBanner, { top: topPad + 70 }]}>
+          <View style={styles.gpxBannerDot} />
+          <Ionicons name="navigate-outline" size={14} color={GPX_TRACE_COLOR} />
+          <Text style={styles.gpxBannerText} numberOfLines={1}>
+            {gpxName}
+          </Text>
+          <Pressable
+            style={styles.gpxBannerClose}
+            onPress={() => {
+              setGpxCoords([]);
+              setGpxName(null);
+            }}
+          >
+            <Ionicons name="close" size={14} color={Colors.textSecondary} />
+          </Pressable>
+        </View>
+      )}
 
       <Modal
         transparent
@@ -366,6 +466,33 @@ export default function HomeScreen() {
             <View style={[styles.menuDivider, { opacity: 0.5 }]} />
 
             <Pressable
+              style={({ pressed }) => [styles.menuItem, pressed && styles.menuItemPressed]}
+              onPress={() => {
+                Haptics.selectionAsync();
+                handleImportGPX();
+              }}
+            >
+              <View style={[styles.menuItemIconWrap, styles.menuItemIconGpx]}>
+                {gpxLoading ? (
+                  <Ionicons name="hourglass-outline" size={22} color={GPX_TRACE_COLOR} />
+                ) : (
+                  <Ionicons name="map-outline" size={22} color={GPX_TRACE_COLOR} />
+                )}
+              </View>
+              <View style={styles.menuItemContent}>
+                <Text style={styles.menuItemLabel}>
+                  {gpxLoading ? "Chargement…" : "Importer une trace"}
+                </Text>
+                <Text style={styles.menuItemSub}>
+                  {gpxName ? `Trace active : ${gpxName}` : "Ouvrir un fichier .gpx"}
+                </Text>
+              </View>
+              <Ionicons name="chevron-forward" size={16} color={Colors.textTertiary} />
+            </Pressable>
+
+            <View style={[styles.menuDivider, { opacity: 0.5 }]} />
+
+            <Pressable
               style={[styles.menuItem, styles.menuItemDisabled]}
               disabled
             >
@@ -392,7 +519,6 @@ export default function HomeScreen() {
       )}
 
       <View style={[styles.statsPanel, { paddingBottom: bottomPad + 24 }]}>
-        {/* Ligne 1 : Distance · Vitesse · Durée */}
         <View style={styles.statsRow}>
           <StatCard
             value={distanceKm.toFixed(2)}
@@ -412,7 +538,6 @@ export default function HomeScreen() {
           />
         </View>
 
-        {/* Ligne 2 : Allure + Pas (podomètre) */}
         <View style={styles.secondaryRow}>
           <View style={styles.paceBlock}>
             <Ionicons name="footsteps-outline" size={13} color={Colors.textSecondary} />
@@ -436,7 +561,6 @@ export default function HomeScreen() {
           )}
         </View>
 
-        {/* Boutons */}
         <View style={styles.actionsRow}>
           {isPaused && (
             <Pressable style={styles.resumeBtn} onPress={handleResume}>
@@ -535,6 +659,41 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: Colors.darkBorder,
   },
+  gpxBanner: {
+    position: "absolute",
+    left: 16,
+    right: 16,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 7,
+    backgroundColor: "rgba(14,14,14,0.92)",
+    paddingHorizontal: 14,
+    paddingVertical: 9,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: GPX_TRACE_COLOR + "55",
+    zIndex: 10,
+  },
+  gpxBannerDot: {
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+    backgroundColor: GPX_TRACE_COLOR,
+  },
+  gpxBannerText: {
+    flex: 1,
+    fontFamily: "Inter_500Medium",
+    fontSize: 13,
+    color: Colors.textPrimary,
+  },
+  gpxBannerClose: {
+    width: 24,
+    height: 24,
+    borderRadius: 12,
+    backgroundColor: Colors.darkCard,
+    alignItems: "center",
+    justifyContent: "center",
+  },
   menuOverlay: {
     ...StyleSheet.absoluteFillObject,
     backgroundColor: "rgba(0,0,0,0.6)",
@@ -610,6 +769,9 @@ const styles = StyleSheet.create({
   },
   menuItemIconDisabled: {
     backgroundColor: Colors.darkCard,
+  },
+  menuItemIconGpx: {
+    backgroundColor: GPX_TRACE_COLOR + "22",
   },
   menuItemContent: {
     flex: 1,
@@ -740,10 +902,7 @@ const styles = StyleSheet.create({
   stepsBlock: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 5,
-    borderLeftWidth: 1,
-    borderLeftColor: Colors.darkBorder,
-    paddingLeft: 12,
+    gap: 4,
   },
   stepsLabel: {
     fontFamily: "Inter_400Regular",
@@ -751,8 +910,7 @@ const styles = StyleSheet.create({
     color: Colors.textSecondary,
   },
   stepsValue: {
-    fontFamily: "Inter_700Bold",
-    fontSize: 15,
+    fontFamily: "Inter_600SemiBold",
     color: Colors.primary,
   },
   stepsUnavailable: {
@@ -765,83 +923,81 @@ const styles = StyleSheet.create({
     alignItems: "center",
     justifyContent: "center",
     gap: 20,
-    marginBottom: 16,
+    marginBottom: 12,
   },
   mainBtn: {
-    width: 80,
-    height: 80,
-    borderRadius: 40,
+    width: 72,
+    height: 72,
+    borderRadius: 36,
     backgroundColor: Colors.primary,
     alignItems: "center",
     justifyContent: "center",
     shadowColor: Colors.primary,
     shadowOffset: { width: 0, height: 4 },
     shadowOpacity: 0.5,
-    shadowRadius: 16,
-    elevation: 12,
+    shadowRadius: 12,
+    elevation: 8,
   },
   mainBtnRunning: {
-    backgroundColor: Colors.darkCard,
-    borderWidth: 2,
-    borderColor: Colors.primary,
+    backgroundColor: Colors.warning ?? "#FFC107",
   },
   mainBtnStop: {
     backgroundColor: Colors.accent,
-    shadowColor: Colors.accent,
   },
-  resumeBtn: {
-    width: 64,
-    height: 64,
-    borderRadius: 32,
-    backgroundColor: Colors.primary,
-    alignItems: "center",
-    justifyContent: "center",
-    shadowColor: Colors.primary,
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.4,
-    shadowRadius: 12,
-    elevation: 8,
+  pauseIcon: {
+    flexDirection: "row",
+    gap: 6,
+  },
+  pauseBar: {
+    width: 5,
+    height: 22,
+    borderRadius: 3,
+    backgroundColor: Colors.dark,
   },
   playIcon: {
     width: 0,
     height: 0,
     borderTopWidth: 14,
     borderBottomWidth: 14,
-    borderLeftWidth: 24,
+    borderLeftWidth: 22,
     borderTopColor: "transparent",
     borderBottomColor: "transparent",
     borderLeftColor: Colors.dark,
     marginLeft: 4,
   },
-  pauseIcon: { flexDirection: "row", gap: 6 },
-  pauseBar: {
-    width: 7,
-    height: 28,
-    borderRadius: 3,
+  resumeBtn: {
+    width: 56,
+    height: 56,
+    borderRadius: 28,
     backgroundColor: Colors.primary,
+    alignItems: "center",
+    justifyContent: "center",
+    opacity: 0.85,
   },
   liveDot: {
     flexDirection: "row",
     alignItems: "center",
     justifyContent: "center",
-    gap: 8,
+    gap: 6,
+    marginTop: 4,
   },
   liveDotPulse: {
     position: "absolute",
-    width: 14,
-    height: 14,
-    borderRadius: 7,
+    width: 10,
+    height: 10,
+    borderRadius: 5,
     backgroundColor: Colors.primary,
-    left: -3,
+    left: -16,
   },
   liveDotCore: {
     width: 8,
     height: 8,
     borderRadius: 4,
     backgroundColor: Colors.primary,
+    marginRight: 4,
   },
   liveText: {
-    fontFamily: "Inter_600SemiBold",
+    fontFamily: "Inter_700Bold",
     fontSize: 11,
     color: Colors.primary,
     letterSpacing: 2,
@@ -849,15 +1005,16 @@ const styles = StyleSheet.create({
 });
 
 const mapStyle = [
-  { elementType: "geometry", stylers: [{ color: "#1a1a1a" }] },
-  { elementType: "labels.text.fill", stylers: [{ color: "#555555" }] },
+  { elementType: "geometry", stylers: [{ color: "#0a0a0a" }] },
+  { elementType: "labels.text.fill", stylers: [{ color: "#757575" }] },
   { elementType: "labels.text.stroke", stylers: [{ color: "#0a0a0a" }] },
-  { featureType: "road", elementType: "geometry", stylers: [{ color: "#242424" }] },
-  { featureType: "road", elementType: "geometry.stroke", stylers: [{ color: "#1a1a1a" }] },
-  { featureType: "road.highway", elementType: "geometry", stylers: [{ color: "#2d2d2d" }] },
-  { featureType: "water", elementType: "geometry", stylers: [{ color: "#0d1a26" }] },
-  { featureType: "poi", stylers: [{ visibility: "off" }] },
+  { featureType: "road", elementType: "geometry", stylers: [{ color: "#1a1a1a" }] },
+  { featureType: "road", elementType: "geometry.stroke", stylers: [{ color: "#212121" }] },
+  { featureType: "road.highway", elementType: "geometry", stylers: [{ color: "#252525" }] },
+  { featureType: "road.highway", elementType: "geometry.stroke", stylers: [{ color: "#1a1a1a" }] },
+  { featureType: "water", elementType: "geometry", stylers: [{ color: "#000000" }] },
+  { featureType: "water", elementType: "labels.text.fill", stylers: [{ color: "#3d3d3d" }] },
+  { featureType: "poi", elementType: "labels", stylers: [{ visibility: "off" }] },
   { featureType: "transit", stylers: [{ visibility: "off" }] },
-  { featureType: "administrative", elementType: "geometry", stylers: [{ visibility: "off" }] },
-  { featureType: "road", elementType: "labels.icon", stylers: [{ visibility: "off" }] },
+  { featureType: "administrative", elementType: "geometry", stylers: [{ color: "#1a1a1a" }] },
 ];
