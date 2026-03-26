@@ -209,8 +209,10 @@ export default function HomeScreen() {
           mapRef.current?.animateToRegion(bounds, 600);
         }, 200);
       }
-    } catch (err) {
-      Alert.alert("Erreur", "Impossible de lire le fichier GPX.");
+    } catch (err: any) {
+      console.error("GPX Import Error:", err);
+      const message = err instanceof Error ? err.message : String(err);
+      Alert.alert("Erreur", `Impossible de lire le fichier GPX.\n\nDétails : ${message}`);
     } finally {
       setGpxLoading(false);
     }

@@ -75,12 +75,19 @@ function cleanText(s: string): string {
 
 export function gpxBounds(coords: GPXCoord[]) {
   if (coords.length === 0) return null;
-  const lats = coords.map((c) => c.latitude);
-  const lons = coords.map((c) => c.longitude);
-  const minLat = Math.min(...lats);
-  const maxLat = Math.max(...lats);
-  const minLon = Math.min(...lons);
-  const maxLon = Math.max(...lons);
+  let minLat = coords[0].latitude;
+  let maxLat = coords[0].latitude;
+  let minLon = coords[0].longitude;
+  let maxLon = coords[0].longitude;
+
+  for (let i = 1; i < coords.length; i++) {
+    const { latitude, longitude } = coords[i];
+    if (latitude < minLat) minLat = latitude;
+    if (latitude > maxLat) maxLat = latitude;
+    if (longitude < minLon) minLon = longitude;
+    if (longitude > maxLon) maxLon = longitude;
+  }
+
   const padFactor = 0.15;
   const latDelta = (maxLat - minLat) * (1 + padFactor) + 0.002;
   const lonDelta = (maxLon - minLon) * (1 + padFactor) + 0.002;
